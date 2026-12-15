@@ -74,12 +74,14 @@
     <b>pinch, hold</b><span>charge · release to burst</span>
     <b>two hands</b><span>spread to grow, close to shrink</span>
     <b>fingers</b><span>change colour</span>
+    <b>index finger</b><span>push &amp; stir particles</span>
     <b>hand signs</b><span>✌ torus · 🤘 galaxy · 👍 heart · 🤙 helix · 🖐 sphere</span>
   </div>
 </header>
 
 <div class="controls">
   <button id="camBtn" aria-pressed="false">Camera background</button>
+  <button id="skelBtn" class="on" aria-pressed="true">Skeleton</button>
   <button id="sndBtn" class="on" aria-pressed="true">Sound on</button>
 </div>
 
@@ -424,7 +426,8 @@ function features(lm) {
   const [px, py] = lmToScreen((lm[4].x + lm[8].x) / 2, (lm[4].y + lm[8].y) / 2);
   const [wx0, wy0] = lmToScreen(lm[0].x, lm[0].y), [mx0, my0] = lmToScreen(lm[9].x, lm[9].y);
   const roll = Math.atan2(mx0 - wx0, -(my0 - wy0));
-  return { sx, sy, px, py, roll, pinchN, fingers, ext, thumbUp };
+  const pts = lm.map(l => lmToScreen(l.x, l.y));
+  return { sx, sy, px, py, roll, pinchN, fingers, ext, thumbUp, pts };
 }
 
 function processResults(res) {
@@ -438,6 +441,7 @@ function processResults(res) {
       px: o.px + (h.px - o.px) * a, py: o.py + (h.py - o.py) * a,
       roll: o.roll + (h.roll - o.roll) * a, pinchN: o.pinchN + (h.pinchN - o.pinchN) * 0.6,
       fingers: h.fingers, ext: h.ext, thumbUp: h.thumbUp,
+      pts: h.pts.map((q, k) => [o.pts[k][0] + (q[0] - o.pts[k][0]) * 0.55, o.pts[k][1] + (q[1] - o.pts[k][1]) * 0.55]),
     };
   });
   rawCount = raw.length;
@@ -497,6 +501,10 @@ function setShape(name) {
   $('sShape').textContent = name;
 }
 const shocks = [];
+let tips = [];                       // fingertip force points in world space
+const TIP_R = 1.15, TIP_PUSH = 170, TIP_STIR = 7;
+const mouse = { x: 0, y: 0, t: -99, active: false };
+let showSkeleton = true;
 
 function explode(strength) {
   const cx = S.center.x, cy = S.center.y, cz = S.center.z;
@@ -588,6 +596,16 @@ function updateControl(dt) {
   const ang = S.omega.length() * dt;
   if (ang > 1e-6) S.qSpin.premultiply(new THREE.Quaternion().setFromAxisAngle(S.omega.clone().normalize(), ang));
 
+  // fingertip force points (index tips; the mouse stands in when no hand is up)
+  let src = S.charging ? [] : hands.map(h => h.pts[8]);
+  if (!hands.length && mouse.active && time - mouse.t < 1.5) src = [[mouse.x, mouse.y]];
+  const next = src.map(([x, y]) => { const [wx, wy] = screenToWorld(x, y); return { x: wx, y: wy, sx: x, sy: y, vx: 0, vy: 0 }; });
+  if (next.length === tips.length) next.forEach((t, k) => {
+    t.vx = tips[k].vx + ((t.x - tips[k].x) / dt - tips[k].vx) * 0.4;
+    t.vy = tips[k].vy + ((t.y - tips[k].y) / dt - tips[k].vy) * 0.4;
+  });
+  tips = next;
+
   // colour easing
   const p = PALETTE[S.colorIdx];
   tA.set(p[0]); tB.set(p[1]);
@@ -628,6 +646,16 @@ function updateParticles(dt) {
     let ay = (ty - pos[j + 1]) * k - vel[j + 1] * c;
     let az = (tz - pos[j + 2]) * k - vel[j + 2] * c;
     if (jit > 0) { ax += (Math.random() - 0.5) * jit; ay += (Math.random() - 0.5) * jit; az += (Math.random() - 0.5) * jit; }
+    for (let q = 0; q < tips.length; q++) {
+      // distance mostly in screen plane, so the fingertip bores through the whole depth of the shape
+      const tp = tips[q], dx = pos[j] - tp.x, dy = pos[j + 1] - tp.y, dz = pos[j + 2] * 0.15;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < TIP_R * TIP_R) {
+        const d = Math.sqrt(dx * dx + dy * dy) || 1e-3, fall = 1 - Math.sqrt(d2) / TIP_R, f = TIP_PUSH * fall * fall / d;
+        ax += dx * f; ay += dy * f;
+        ax += tp.vx * fall * TIP_STIR; ay += tp.vy * fall * TIP_STIR;
+      }
+    }
 
     vel[j] += ax * dt; vel[j + 1] += ay * dt; vel[j + 2] += az * dt;
     pos[j] += vel[j] * dt; pos[j + 1] += vel[j + 1] * dt; pos[j + 2] += vel[j + 2] * dt;
@@ -649,14 +677,30 @@ function updateFX(dt) {
 
 /* ---------------------------------------------------------------- overlay */
 function css(c) { return '#' + c.getHexString(); }
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
 function drawOverlay(dt) {
   g2.clearRect(0, 0, innerWidth, innerHeight);
   const col = css(uniforms.uColA.value);
 
-  // palm markers
-  for (const h of hands) {
-    g2.beginPath(); g2.arc(h.sx, h.sy, 2.2, 0, Math.PI * 2); g2.fillStyle = 'rgba(235,231,223,.7)'; g2.fill();
-    g2.beginPath(); g2.arc(h.sx, h.sy, 11, 0, Math.PI * 2); g2.strokeStyle = 'rgba(235,231,223,.18)'; g2.lineWidth = 1; g2.stroke();
+  // hand skeleton
+  if (showSkeleton) for (const h of hands) {
+    const P = h.pts;
+    g2.strokeStyle = 'rgba(235,231,223,.32)'; g2.lineWidth = 1; g2.lineCap = 'round';
+    g2.beginPath();
+    for (const [a, b] of BONES) { g2.moveTo(P[a][0], P[a][1]); g2.lineTo(P[b][0], P[b][1]); }
+    g2.stroke();
+    for (let k = 0; k < 21; k++) {
+      const tip = k === 4 || k === 8 || k === 12 || k === 16 || k === 20;
+      g2.beginPath(); g2.arc(P[k][0], P[k][1], tip ? 2.6 : 1.6, 0, Math.PI * 2);
+      g2.fillStyle = tip ? col : 'rgba(235,231,223,.6)'; g2.fill();
+    }
+  }
+  // fingertip force radius
+  if (tips.length) {
+    const rpx = TIP_R / viewSize()[0] * innerWidth;
+    g2.save(); g2.setLineDash([2, 5]); g2.strokeStyle = col; g2.globalAlpha = 0.55; g2.lineWidth = 1.2;
+    for (const t of tips) { g2.beginPath(); g2.arc(t.sx, t.sy, rpx, 0, Math.PI * 2); g2.stroke(); }
+    g2.restore();
   }
   // two-hand bridge
   if (hands.length === 2) {
@@ -762,9 +806,20 @@ function toggleSnd() {
 }
 sndBtn.addEventListener('click', toggleSnd);
 
+const skelBtn = $('skelBtn');
+function toggleSkel() {
+  showSkeleton = !showSkeleton;
+  skelBtn.classList.toggle('on', showSkeleton); skelBtn.setAttribute('aria-pressed', showSkeleton);
+}
+skelBtn.addEventListener('click', toggleSkel);
+
+addEventListener('pointermove', e => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.t = time; mouse.active = true; });
+document.documentElement.addEventListener('pointerleave', () => { mouse.active = false; });
+
 addEventListener('keydown', e => {
   if (e.target.tagName === 'BUTTON' && e.code === 'Space') return;
   if (e.code === 'KeyC') toggleCam();
+  else if (e.code === 'KeyK') toggleSkel();
   else if (e.code === 'KeyM') toggleSnd();
   else if (e.code === 'Space') { e.preventDefault(); S.pinchPt = [innerWidth / 2, innerHeight / 2]; explode(1.1); }
   else if (e.code.startsWith('Digit')) setColor(+e.code.slice(5));

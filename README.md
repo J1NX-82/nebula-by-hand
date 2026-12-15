@@ -12,6 +12,7 @@ A 3D field of 3,000 particles you control with your hand through the webcam. Bui
 | Pinch and hold | A charge ring fills; release to burst the particles across the screen, then they reform |
 | Two hands | Spread apart to grow, bring together to shrink |
 | Finger count (0–10) | Changes the colour |
+| Index fingertip | Pushes particles aside and drags them along as it moves (the mouse does this when no hand is in view) |
 | ✌️ / 🤘 / 👍 / 🤙 / 🖐 | Morphs into a torus / galaxy / heart / DNA helix / sphere |
 
 ## Keys
@@ -19,6 +20,7 @@ A 3D field of 3,000 particles you control with your hand through the webcam. Bui
 | Key | Action |
 |---|---|
 | `C` | Webcam as background |
+| `K` | Show or hide the hand skeleton |
 | `M` | Mute |
 | `Space` | Burst |
 | `0`–`9` | Colour |

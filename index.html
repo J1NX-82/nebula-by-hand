@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nebula — hand-driven particles</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+  :root{--fg:#ebe7df;--dim:rgba(235,231,223,.46);--faint:rgba(235,231,223,.14)}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:#000;color:var(--fg);overflow:hidden;
+    font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-size:11px;letter-spacing:.04em;
+    -webkit-font-smoothing:antialiased}
+  #bg{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);
+    opacity:0;filter:brightness(.5) saturate(.8) contrast(1.05);transition:opacity .7s ease}
+  body.cam-bg #bg{opacity:1}
+  #gl{position:fixed;inset:0;display:block}
+  body.cam-bg #gl{mix-blend-mode:screen}
+  #fx{position:fixed;inset:0;pointer-events:none}
+
+  header{position:fixed;top:30px;left:34px;pointer-events:none;z-index:2}
+  h1{font-family:"Instrument Serif",Georgia,"Times New Roman",serif;font-weight:400;font-size:46px;line-height:1;letter-spacing:-.01em}
+  h1 em{color:var(--dim)}
+  .sub{margin-top:10px;color:var(--dim)}
+  .legend{margin-top:26px;display:grid;grid-template-columns:auto auto;gap:7px 16px;color:var(--dim)}
+  .legend b{font-weight:400;color:var(--fg)}
+
+  .controls{position:fixed;top:30px;right:34px;display:flex;gap:8px;z-index:2}
+  button{font:inherit;letter-spacing:inherit;color:var(--fg);background:rgba(255,255,255,.03);border:1px solid var(--faint);
+    padding:9px 14px;border-radius:999px;cursor:pointer;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+    transition:border-color .2s,background .2s}
+  button:hover{border-color:rgba(235,231,223,.42)}
+  button.on{background:rgba(235,231,223,.1);border-color:rgba(235,231,223,.5)}
+  button:focus-visible{outline:1px solid var(--fg);outline-offset:3px}
+
+  #status{position:fixed;left:34px;bottom:30px;color:var(--dim);display:flex;gap:22px;z-index:2}
+  #status b{color:var(--fg);font-weight:400}
+  #swatch{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:7px;vertical-align:1px;box-shadow:0 0 10px currentColor}
+  #pip{position:fixed;right:34px;bottom:30px;width:176px;aspect-ratio:4/3;object-fit:cover;transform:scaleX(-1);
+    border-radius:10px;border:1px solid var(--faint);opacity:.5;transition:opacity .5s;z-index:2;background:#050505}
+  body.cam-bg #pip,body.no-cam #pip{opacity:0}
+
+  #intro{position:fixed;inset:0;z-index:10;display:grid;place-items:center;
+    background:radial-gradient(ellipse at center,rgba(0,0,0,.45),rgba(0,0,0,.92) 70%);
+    backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);transition:opacity .9s ease}
+  #intro.gone{opacity:0;pointer-events:none}
+  .card{text-align:center;max-width:420px;padding:0 24px}
+  .card h2{font-family:"Instrument Serif",Georgia,serif;font-weight:400;font-size:64px;line-height:1}
+  .card h2 em{color:var(--dim)}
+  .card p{margin:18px 0 28px;color:var(--dim);line-height:1.8}
+  .card button{padding:12px 26px;font-size:12px}
+  #msg{margin-top:18px;color:var(--dim);min-height:1.5em}
+  #msg.err{color:#ff8f7a}
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body class="no-cam">
+<video id="bg" playsinline muted autoplay></video>
+<canvas id="gl"></canvas>
+<canvas id="fx"></canvas>
+
+<header>
+  <h1>Nebula <em>by hand</em></h1>
+  <div class="sub">3,000 particles · MediaPipe Hands</div>
+  <div class="legend">
+    <b>one hand</b><span>move &amp; spin</span>
+    <b>pinch, hold</b><span>charge · release to burst</span>
+    <b>two hands</b><span>spread to grow, close to shrink</span>
+    <b>fingers</b><span>change colour</span>
+    <b>hand signs</b><span>✌ torus · 🤘 galaxy · 👍 heart · 🤙 helix · 🖐 sphere</span>
+  </div>
+</header>
+
+<div class="controls">
+  <button id="camBtn" aria-pressed="false">Camera background</button>
+  <button id="sndBtn" class="on" aria-pressed="true">Sound on</button>
+</div>
+
+<div id="status">
+  <span>hands <b id="sHands">0</b></span>
+  <span>fingers <b id="sFingers">–</b></span>
+  <span>size <b id="sScale">1.00×</b></span>
+  <span>shape <b id="sShape">sphere</b></span>
+  <span><i id="swatch"></i><b id="sColor">lunar</b></span>
+</div>
+<video id="pip" playsinline muted autoplay></video>
+
+<div id="intro">
+  <div class="card">
+    <h2>Nebula <em>by hand</em></h2>
+    <p>A field of light you can hold.<br>Your camera feed stays on this device.</p>
+    <button id="startBtn">Begin</button>
+    <div id="msg"></div>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { AfterimagePass } from 'three/addons/postprocessing/AfterimagePass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+const MP_VER = '0.10.14';
+const $ = id => document.getElementById(id);
+
+/* ---------------------------------------------------------------- palette */
+const PALETTE = [
+  ['#ff3b1f', '#ffb238', 'ember'],
+  ['#5cc8ff', '#eaf7ff', 'glacier'],
+  ['#8f5bff', '#ff6fd8', 'orchid'],
+  ['#22f0a0', '#c8ff5a', 'verdant'],
+  ['#ffc23d', '#ff6a2a', 'solar'],
+  ['#cfdcff', '#7aa2ff', 'lunar'],
+  ['#3ff6ff', '#9b5cff', 'aurora'],
+  ['#ff4f7e', '#ffd3e0', 'rose'],
+  ['#00e1ff', '#ff2bd6', 'neon'],
+  ['#ff7a3d', '#6a3dff', 'dusk'],
+  ['#ffffff', '#ffffff', 'prism'],
+];
+
+/* ---------------------------------------------------------------- renderer */
+const N = 3000, R = 2.0;
+const canvas = $('gl');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+const DPR = Math.min(devicePixelRatio, 2);
+renderer.setPixelRatio(DPR);
+renderer.setSize(innerWidth, innerHeight);
+renderer.setClearColor(0x000000, 1);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 100);
+camera.position.z = 10;
+
+/* ---------------------------------------------------------------- particles */
+const home = new Float32Array(N * 3);
+const pos = new Float32Array(N * 3);
+const vel = new Float32Array(N * 3);
+const rnd = new Float32Array(N);
+const heat = new Float32Array(N);
+const delay = new Float32Array(N);
+const golden = Math.PI * (3 - Math.sqrt(5));
+for (let i = 0; i < N; i++) {
+  const y = 1 - (i / (N - 1)) * 2, r = Math.sqrt(1 - y * y), th = golden * i;
+  const k = 1 + (Math.random() - 0.5) * 0.05;
+  home[i * 3] = Math.cos(th) * r * k; home[i * 3 + 1] = y * k; home[i * 3 + 2] = Math.sin(th) * r * k;
+  // start scattered so the sphere assembles on load
+  const a = Math.random() * Math.PI * 2, b = Math.acos(2 * Math.random() - 1), d = 8 + Math.random() * 10;
+  pos[i * 3] = Math.sin(b) * Math.cos(a) * d; pos[i * 3 + 1] = Math.sin(b) * Math.sin(a) * d; pos[i * 3 + 2] = Math.cos(b) * d * 0.4 - 4;
+  rnd[i] = Math.random(); delay[i] = Math.random();
+}
+/* ---------------------------------------------------------------- shapes (unit-sized, morph targets) */
+const gauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+function makeShape(fn) { const a = new Float32Array(N * 3); for (let i = 0; i < N; i++) { const p = fn(i); a[i * 3] = p[0]; a[i * 3 + 1] = p[1]; a[i * 3 + 2] = p[2]; } return a; }
+const PHI = (Math.sqrt(5) - 1) / 2;
+const SHAPES = {
+  sphere: home.slice(),
+  torus: makeShape(i => {
+    const u = 2 * Math.PI * (i / N) * 1, v = 2 * Math.PI * ((i * PHI) % 1);
+    const R0 = 0.82, r = 0.34 * (1 + (Math.random() - 0.5) * 0.06);
+    return [(R0 + r * Math.cos(v)) * Math.cos(u), (R0 + r * Math.cos(v)) * Math.sin(u), r * Math.sin(v)];
+  }),
+  galaxy: makeShape(i => {
+    let x, y, z;
+    if (i < N * 0.16) { const r = Math.abs(gauss()) * 0.16; const a = Math.random() * 6.283, b = Math.acos(2 * Math.random() - 1); x = r * Math.sin(b) * Math.cos(a); y = r * Math.cos(b) * 0.6; z = r * Math.sin(b) * Math.sin(a); }
+    else {
+      const arm = i % 3, t = Math.sqrt(Math.random()), r = 0.15 + t * 1.3;
+      const ang = arm * 2 * Math.PI / 3 + r * 2.7 + gauss() * 0.28 * (1 - t * 0.4);
+      x = Math.cos(ang) * r; z = Math.sin(ang) * r; y = gauss() * 0.05 * (1.3 - t);
+    }
+    const c = Math.cos(1.05), s = Math.sin(1.05); // tilt the disc towards the viewer
+    return [x, y * c - z * s, y * s + z * c];
+  }),
+  heart: makeShape(() => {
+    const t = Math.random() * 2 * Math.PI, s = Math.pow(Math.random(), 0.3);
+    const hx = 16 * Math.pow(Math.sin(t), 3), hy = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+    const k = 1 / 16;
+    return [hx * k * s, (hy + 3) * k * s, gauss() * 0.16 * Math.sqrt(Math.max(0, 1 - s * s * 0.85))];
+  }),
+  helix: makeShape(i => {
+    const H = 1.6, turns = 2.6, Rh = 0.5;
+    if (i < N * 0.82) {
+      const strand = i % 2, t = Math.random(), ang = t * turns * 2 * Math.PI + strand * Math.PI;
+      return [Math.cos(ang) * Rh + gauss() * 0.035, (t * 2 - 1) * H, Math.sin(ang) * Rh + gauss() * 0.035];
+    }
+    const k = Math.floor(Math.random() * 28), t = (k + 0.5) / 28, ang = t * turns * 2 * Math.PI, f = Math.random() * 2 - 1;
+    return [Math.cos(ang) * Rh * f, (t * 2 - 1) * H + gauss() * 0.01, Math.sin(ang) * Rh * f];
+  }),
+};
+const SHAPE_SIGN = { sphere: '🖐', torus: '✌', galaxy: '🤘', heart: '👍', helix: '🤙' };
+
+const geo = new THREE.BufferGeometry();
+const posAttr = new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage);
+const heatAttr = new THREE.BufferAttribute(heat, 1).setUsage(THREE.DynamicDrawUsage);
+geo.setAttribute('position', posAttr);
+geo.setAttribute('aRand', new THREE.BufferAttribute(rnd, 1));
+geo.setAttribute('aHeat', heatAttr);
+geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4);
+
+const uniforms = {
+  uColA: { value: new THREE.Color(PALETTE[5][0]) },
+  uColB: { value: new THREE.Color(PALETTE[5][1]) },
+  uPrism: { value: 0 },
+  uSize: { value: 0.12 },
+  uPR: { value: DPR },
+  uTime: { value: 0 },
+};
+const mat = new THREE.ShaderMaterial({
+  uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: /* glsl */`
+    attribute float aRand; attribute float aHeat;
+    uniform vec3 uColA, uColB; uniform float uPrism, uSize, uPR, uTime;
+    varying vec3 vCol; varying float vA;
+    vec3 hsv2rgb(vec3 c){ vec3 p = abs(fract(c.xxx + vec3(0.,2./3.,1./3.))*6.-3.); return c.z*mix(vec3(1.), clamp(p-1.,0.,1.), c.y); }
+    void main(){
+      vec4 mv = modelViewMatrix * vec4(position, 1.);
+      gl_Position = projectionMatrix * mv;
+      float depth = max(-mv.z, 0.5);
+      gl_PointSize = min(uSize * uPR * (300. / depth) * (0.65 + aRand*0.7) * (1. + aHeat*0.4), 28.);
+      vec3 c = mix(uColA, uColB, aRand*aRand);
+      vec3 prism = hsv2rgb(vec3(fract(aRand + uTime*0.06), 0.72, 1.));
+      c = mix(c, prism, uPrism);
+      c = mix(c, vec3(1.), clamp(aHeat*0.35, 0., 0.4));
+      float tw = 0.72 + 0.28*sin(uTime*2.1 + aRand*43.);
+      vCol = c * tw;
+      vA = clamp(1.25 - (depth - 8.) * 0.28, 0.3, 1.);
+    }`,
+  fragmentShader: /* glsl */`
+    varying vec3 vCol; varying float vA;
+    void main(){
+      float d = length(gl_PointCoord - 0.5);
+      if (d > 0.5) discard;
+      float a = smoothstep(0.5, 0.0, d); a *= a;
+      gl_FragColor = vec4(vCol, a * vA);
+    }`,
+});
+scene.add(new THREE.Points(geo, mat));
+
+/* ---------------------------------------------------------------- post: trails + bloom */
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const after = new AfterimagePass(0.8);
+composer.addPass(after);
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.9, 0.55, 0.0);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+/* ---------------------------------------------------------------- overlay canvas */
+const fx = $('fx'), g2 = fx.getContext('2d');
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  renderer.setSize(w, h); composer.setSize(w, h); bloom.setSize(w, h);
+  fx.width = w * DPR; fx.height = h * DPR; fx.style.width = w + 'px'; fx.style.height = h + 'px';
+  g2.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+addEventListener('resize', resize); resize();
+
+/* ---------------------------------------------------------------- audio */
+const PENTA = [0, 3, 5, 7, 10];
+const noteHz = (idx, base = 110) => base * Math.pow(2, (Math.floor(idx / 5) * 12 + PENTA[((idx % 5) + 5) % 5]) / 12);
+
+const audio = {
+  ctx: null, on: true,
+  init() {
+    if (this.ctx) return;
+    const ctx = this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    this.master = ctx.createGain(); this.master.gain.value = 0.9;
+    const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4;
+    this.master.connect(comp).connect(ctx.destination);
+
+    // reverb from generated impulse
+    const len = ctx.sampleRate * 3.2, ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6); }
+    this.verb = ctx.createConvolver(); this.verb.buffer = ir;
+    const vg = ctx.createGain(); vg.gain.value = 0.45; this.verb.connect(vg).connect(this.master);
+
+    // drone: two detuned saws + sub through a resonant lowpass
+    this.filt = ctx.createBiquadFilter(); this.filt.type = 'lowpass'; this.filt.frequency.value = 500; this.filt.Q.value = 5;
+    this.drone = ctx.createGain(); this.drone.gain.value = 0;
+    this.o1 = ctx.createOscillator(); this.o1.type = 'sawtooth';
+    this.o2 = ctx.createOscillator(); this.o2.type = 'sawtooth'; this.o2.detune.value = 9;
+    this.o3 = ctx.createOscillator(); this.o3.type = 'sine';
+    const mix = ctx.createGain(); mix.gain.value = 0.35; const sub = ctx.createGain(); sub.gain.value = 0.7;
+    this.o1.connect(mix); this.o2.connect(mix); this.o3.connect(sub);
+    mix.connect(this.filt); sub.connect(this.filt);
+    this.filt.connect(this.drone); this.drone.connect(this.master);
+    const dSend = ctx.createGain(); dSend.gain.value = 0.5; this.drone.connect(dSend).connect(this.verb);
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 0.09; const lfoG = ctx.createGain(); lfoG.gain.value = 140;
+    lfo.connect(lfoG).connect(this.filt.frequency);
+    [this.o1, this.o2, this.o3, lfo].forEach(o => o.start());
+    this.setPitch(110);
+
+    // charge voice: rising triangle with tremolo that speeds up
+    this.chOsc = ctx.createOscillator(); this.chOsc.type = 'triangle';
+    this.chOsc2 = ctx.createOscillator(); this.chOsc2.type = 'sine';
+    this.chAmp = ctx.createGain(); this.chAmp.gain.value = 0.5;
+    this.chLfo = ctx.createOscillator(); this.chLfo.frequency.value = 4;
+    const chLfoG = ctx.createGain(); chLfoG.gain.value = 0.5; this.chLfo.connect(chLfoG).connect(this.chAmp.gain);
+    this.chGain = ctx.createGain(); this.chGain.gain.value = 0;
+    this.chOsc.connect(this.chAmp); this.chOsc2.connect(this.chAmp);
+    this.chAmp.connect(this.chGain); this.chGain.connect(this.master);
+    const cSend = ctx.createGain(); cSend.gain.value = 0.6; this.chGain.connect(cSend).connect(this.verb);
+    [this.chOsc, this.chOsc2, this.chLfo].forEach(o => o.start());
+
+    this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const nd = this.noise.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+  },
+  setPitch(f) {
+    const t = this.ctx.currentTime;
+    this.o1.frequency.setTargetAtTime(f, t, 0.09); this.o2.frequency.setTargetAtTime(f, t, 0.09); this.o3.frequency.setTargetAtTime(f / 2, t, 0.09);
+  },
+  toggle() {
+    this.on = !this.on;
+    if (this.ctx) this.master.gain.setTargetAtTime(this.on ? 0.9 : 0, this.ctx.currentTime, 0.05);
+    return this.on;
+  },
+  update(s) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const hand = s.hands > 0;
+    this.drone.gain.setTargetAtTime((hand ? 0.075 : 0.022) * (1 - s.charge * 0.5), t, 0.25);
+    if (hand) {
+      const idx = Math.round((1 - s.handY) * 9);
+      const f = noteHz(idx);
+      if (f !== this._f) { this._f = f; this.setPitch(f); }
+      this.filt.frequency.setTargetAtTime(220 * Math.pow(12, s.handX) * (0.7 + s.scale * 0.3), t, 0.12);
+    } else {
+      this.filt.frequency.setTargetAtTime(420, t, 0.5);
+    }
+    const c = s.charging ? s.charge : 0;
+    this.chGain.gain.setTargetAtTime(c > 0 ? 0.03 + c * 0.07 : 0, t, c > 0 ? 0.05 : 0.08);
+    this.chOsc.frequency.setTargetAtTime(180 * Math.pow(7, c), t, 0.05);
+    this.chOsc2.frequency.setTargetAtTime(362 * Math.pow(7, c), t, 0.05);
+    this.chLfo.frequency.setTargetAtTime(4 + c * 18, t, 0.05);
+  },
+  boom(s) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    // sub drop
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.8);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.95 * s, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.5);
+    o.connect(g).connect(this.master); o.start(t); o.stop(t + 1.6);
+    // noise sweep
+    const n = ctx.createBufferSource(); n.buffer = this.noise;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 0.7;
+    bp.frequency.setValueAtTime(3200, t); bp.frequency.exponentialRampToValueAtTime(140, t + 1.1);
+    const ng = ctx.createGain(); ng.gain.setValueAtTime(0.0001, t); ng.gain.exponentialRampToValueAtTime(0.5 * s, t + 0.01); ng.gain.exponentialRampToValueAtTime(0.0001, t + 1.2);
+    n.connect(bp).connect(ng); ng.connect(this.master); ng.connect(this.verb); n.start(t); n.stop(t + 1.3);
+    // shimmer arpeggio
+    const base = Math.floor(Math.random() * 5);
+    for (let k = 0; k < 6; k++) {
+      const so = ctx.createOscillator(), sg = ctx.createGain(), st = t + 0.06 + k * 0.075;
+      so.type = 'triangle'; so.frequency.value = noteHz(base + k * 2, 880);
+      sg.gain.setValueAtTime(0.0001, st); sg.gain.exponentialRampToValueAtTime(0.05 * (0.5 + s * 0.5), st + 0.01); sg.gain.exponentialRampToValueAtTime(0.0001, st + 1.1);
+      so.connect(sg); sg.connect(this.verb); sg.connect(this.master); so.start(st); so.stop(st + 1.2);
+    }
+  },
+  morph() {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime, root = Math.floor(Math.random() * 5);
+    [0, 2, 4].forEach((step, k) => {
+      const o = ctx.createOscillator(), g = ctx.createGain(), st = t + k * 0.04;
+      o.type = 'sine'; o.frequency.value = noteHz(root + step, 330);
+      g.gain.setValueAtTime(0.0001, st); g.gain.exponentialRampToValueAtTime(0.045, st + 0.25); g.gain.exponentialRampToValueAtTime(0.0001, st + 1.8);
+      o.connect(g); g.connect(this.verb); g.connect(this.master); o.start(st); o.stop(st + 1.9);
+    });
+  },
+  tick(count) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine'; o.frequency.value = noteHz(count + 5, 220);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.06, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+    o.connect(g); g.connect(this.master); g.connect(this.verb); o.start(t); o.stop(t + 0.7);
+  },
+};
+
+/* ---------------------------------------------------------------- hand tracking */
+const video = $('bg'), pip = $('pip');
+let landmarker = null, lastVideoTime = -1;
+let hands = [];              // smoothed per-hand features, sorted left→right on screen
+let rawCount = 0;
+
+function viewSize() {
+  const h = 2 * camera.position.z * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  return [h * camera.aspect, h];
+}
+// landmark (normalised video coords) → CSS px on screen, matching the mirrored object-fit:cover background
+function lmToScreen(x, y) {
+  const vw = video.videoWidth || 640, vh = video.videoHeight || 480, W = innerWidth, H = innerHeight;
+  const s = Math.max(W / vw, H / vh), dw = vw * s, dh = vh * s;
+  return [W - ((W - dw) / 2 + x * dw), (H - dh) / 2 + y * dh];
+}
+function screenToWorld(x, y) {
+  const [w, h] = viewSize();
+  return [(x / innerWidth - 0.5) * w, -(y / innerHeight - 0.5) * h];
+}
+
+function features(lm) {
+  const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
+  const p = lm.map(l => [l.x * vw, l.y * vh]);
+  const d = (a, b) => Math.hypot(p[a][0] - p[b][0], p[a][1] - p[b][1]);
+  const size = d(0, 9) || 1;
+  // extended flags: [thumb, index, middle, ring, pinky]
+  const ext = [
+    d(4, 17) > d(2, 17) * 1.2 && d(4, 9) > d(3, 9) * 1.05,
+    ...[[8, 6], [12, 10], [16, 14], [20, 18]].map(([tip, pipJ]) => d(tip, 0) > d(pipJ, 0) * 1.12),
+  ];
+  const fingers = ext.filter(Boolean).length;
+  const thumbUp = p[4][1] < p[5][1] - size * 0.25 && p[4][1] < p[0][1];
+  const pinchN = d(4, 8) / size;
+  const cx = (lm[0].x + lm[5].x + lm[9].x + lm[17].x) / 4, cy = (lm[0].y + lm[5].y + lm[9].y + lm[17].y) / 4;
+  const [sx, sy] = lmToScreen(cx, cy);
+  const [px, py] = lmToScreen((lm[4].x + lm[8].x) / 2, (lm[4].y + lm[8].y) / 2);
+  const [wx0, wy0] = lmToScreen(lm[0].x, lm[0].y), [mx0, my0] = lmToScreen(lm[9].x, lm[9].y);
+  const roll = Math.atan2(mx0 - wx0, -(my0 - wy0));
+  return { sx, sy, px, py, roll, pinchN, fingers, ext, thumbUp };
+}
+
+function processResults(res) {
+  const raw = (res.landmarks || []).slice(0, 2).map(features).sort((a, b) => a.sx - b.sx);
+  if (raw.length !== hands.length) { hands = raw; rawCount = raw.length; return; }
+  const a = 0.45;
+  hands = raw.map((h, i) => {
+    const o = hands[i];
+    return {
+      sx: o.sx + (h.sx - o.sx) * a, sy: o.sy + (h.sy - o.sy) * a,
+      px: o.px + (h.px - o.px) * a, py: o.py + (h.py - o.py) * a,
+      roll: o.roll + (h.roll - o.roll) * a, pinchN: o.pinchN + (h.pinchN - o.pinchN) * 0.6,
+      fingers: h.fingers, ext: h.ext, thumbUp: h.thumbUp,
+    };
+  });
+  rawCount = raw.length;
+}
+
+function detect() {
+  if (!landmarker || video.readyState < 2) return;
+  if (video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+  try { processResults(landmarker.detectForVideo(video, performance.now())); } catch (e) { console.warn(e); }
+}
+
+async function startCamera() {
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }, audio: false });
+  video.srcObject = stream; pip.srcObject = stream;
+  await video.play(); pip.play().catch(() => {});
+  document.body.classList.remove('no-cam');
+}
+async function loadModel() {
+  const { FilesetResolver, HandLandmarker } = await import(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}/vision_bundle.mjs`);
+  const files = await FilesetResolver.forVisionTasks(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}/wasm`);
+  const opts = delegate => ({
+    baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate },
+    runningMode: 'VIDEO', numHands: 2,
+    minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+  });
+  try { landmarker = await HandLandmarker.createFromOptions(files, opts('GPU')); }
+  catch { landmarker = await HandLandmarker.createFromOptions(files, opts('CPU')); }
+}
+
+/* ---------------------------------------------------------------- interaction state */
+const S = {
+  center: new THREE.Vector3(), centerT: new THREE.Vector3(),
+  scale: 1, scaleT: 1, tilt: 0, tiltT: 0,
+  omega: new THREE.Vector3(0, 0.25, 0), qSpin: new THREE.Quaternion(),
+  charging: false, charge: 0, pinchPt: [0, 0], ringFade: 0,
+  explodeT: -99, hold: 0, flash: 0, trail: 0,
+  prev: null, prevN: 0, two: null,
+  fingers: 5, candF: 5, candT: 0, colorIdx: 5,
+  handX: 0.5, handY: 0.5,
+  shape: 'sphere', morphT: -99, candShape: null, candShapeT: 0, labelT: -99,
+};
+
+function classifySign(h) {
+  const [t, i, m, r, p] = h.ext;
+  if (t && i && m && r && p) return 'sphere';
+  if (i && m && !r && !p) return 'torus';
+  if (i && p && !m && !r) return 'galaxy';
+  if (t && p && !i && !m && !r) return 'helix';
+  if (t && !i && !m && !r && !p && h.thumbUp) return 'heart';
+  return null;
+}
+function setShape(name) {
+  if (!SHAPES[name] || name === S.shape) return;
+  S.shape = name; S.morphT = time; S.labelT = time;
+  audio.morph();
+  $('sShape').textContent = name;
+}
+const shocks = [];
+
+function explode(strength) {
+  const cx = S.center.x, cy = S.center.y, cz = S.center.z;
+  for (let i = 0; i < N; i++) {
+    const j = i * 3;
+    let dx = pos[j] - cx + (Math.random() - 0.5) * 0.6, dy = pos[j + 1] - cy + (Math.random() - 0.5) * 0.6, dz = pos[j + 2] - cz + (Math.random() - 0.5) * 0.6;
+    const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l;
+    const v = 22 * strength * (0.55 + rnd[i] * 0.9);
+    // outward + a swirl around the vertical axis
+    vel[j] += (dx + dz * 0.35) * v;
+    vel[j + 1] += dy * v;
+    vel[j + 2] += (dz * 0.45 - dx * 0.35) * v;
+  }
+  S.explodeT = time; S.hold = 0.35 + 0.6 * strength; S.flash = 1; S.trail = 1;
+  audio.boom(Math.min(1, strength));
+  shocks.push({ x: S.pinchPt[0], y: S.pinchPt[1], t: 0, s: strength });
+}
+
+function setColor(idx) {
+  idx = Math.max(0, Math.min(PALETTE.length - 1, idx));
+  if (idx === S.colorIdx) return;
+  S.colorIdx = idx; audio.tick(idx);
+  $('sColor').textContent = PALETTE[idx][2];
+}
+const tA = new THREE.Color(), tB = new THREE.Color();
+
+function updateControl(dt) {
+  const n = hands.length;
+  if (n !== S.prevN) { S.prev = null; if (n !== 2) S.two = null; }
+  S.prevN = n;
+
+  if (n === 1) {
+    const h = hands[0];
+    const [wx, wy] = screenToWorld(h.sx, h.sy);
+    S.centerT.set(wx, wy, 0);
+    if (S.prev) { S.omega.y += (wx - S.prev[0]) * 5; S.omega.x -= (wy - S.prev[1]) * 5; }
+    S.prev = [wx, wy];
+    S.tiltT = -h.roll * 0.9;
+    S.handX = h.sx / innerWidth; S.handY = h.sy / innerHeight;
+
+    if (!S.charging && h.pinchN < 0.3) { S.charging = true; S.charge = 0; }
+    else if (S.charging && h.pinchN > 0.46) {
+      S.charging = false;
+      if (S.charge > 0.08) explode(0.3 + S.charge);
+      S.charge = 0;
+    }
+    if (S.charging) { S.charge = Math.min(1, S.charge + dt / 1.3); S.pinchPt = [h.px, h.py]; S.ringFade = 1; }
+
+    // hand sign → shape, held steady for a moment
+    const sign = (!S.charging && h.pinchN > 0.5) ? classifySign(h) : null;
+    if (sign !== S.candShape) { S.candShape = sign; S.candShapeT = 0; }
+    else if (sign && (S.candShapeT += dt) > 0.35) setShape(sign);
+  } else {
+    if (S.charging) { S.charging = false; S.charge = 0; }
+    if (n === 2) {
+      const [a, b] = hands;
+      const mx = (a.sx + b.sx) / 2, my = (a.sy + b.sy) / 2;
+      const [wx, wy] = screenToWorld(mx, my);
+      S.centerT.set(wx, wy, 0);
+      if (S.prev) { S.omega.y += (wx - S.prev[0]) * 3; S.omega.x -= (wy - S.prev[1]) * 3; }
+      S.prev = [wx, wy];
+      const dist = Math.hypot(b.sx - a.sx, b.sy - a.sy);
+      if (!S.two) S.two = { d0: Math.max(dist, 40), s0: S.scaleT };
+      S.scaleT = THREE.MathUtils.clamp(S.two.s0 * dist / S.two.d0, 0.35, 3.2);
+      S.tiltT = -Math.atan2(b.sy - a.sy, b.sx - a.sx);
+      S.handX = mx / innerWidth; S.handY = my / innerHeight;
+    } else {
+      S.centerT.multiplyScalar(Math.exp(-dt * 0.5));
+      S.tiltT = 0;
+    }
+  }
+  if (!S.charging) S.ringFade = Math.max(0, S.ringFade - dt * 4);
+
+  // finger count → colour, debounced, ignored mid-pinch
+  if (n > 0 && !S.charging && hands.every(h => h.pinchN > 0.5)) {
+    const f = hands.reduce((s, h) => s + h.fingers, 0);
+    if (f !== S.candF) { S.candF = f; S.candT = 0; }
+    else if ((S.candT += dt) > 0.28 && f !== S.fingers) { S.fingers = f; setColor(f); }
+  }
+
+  const e = 1 - Math.exp(-dt * 7);
+  S.center.lerp(S.centerT, e);
+  S.scale += (S.scaleT - S.scale) * (1 - Math.exp(-dt * 6));
+  S.tilt += (S.tiltT - S.tilt) * (1 - Math.exp(-dt * 5));
+
+  const ed = 1 - Math.exp(-dt * 1.4);
+  S.omega.x += (0 - S.omega.x) * ed; S.omega.y += (0.25 - S.omega.y) * ed; S.omega.z += (0 - S.omega.z) * ed;
+  if (S.omega.length() > 9) S.omega.setLength(9);
+  const ang = S.omega.length() * dt;
+  if (ang > 1e-6) S.qSpin.premultiply(new THREE.Quaternion().setFromAxisAngle(S.omega.clone().normalize(), ang));
+
+  // colour easing
+  const p = PALETTE[S.colorIdx];
+  tA.set(p[0]); tB.set(p[1]);
+  const ec = 1 - Math.exp(-dt * 4);
+  uniforms.uColA.value.lerp(tA, ec); uniforms.uColB.value.lerp(tB, ec);
+  uniforms.uPrism.value += ((S.colorIdx === 10 ? 1 : 0) - uniforms.uPrism.value) * ec;
+}
+
+const qT = new THREE.Quaternion(), qF = new THREE.Quaternion(), M = new THREE.Matrix4(), ONE = new THREE.Vector3(1, 1, 1), Z = new THREE.Vector3(0, 0, 1);
+function updateParticles(dt) {
+  qT.setFromAxisAngle(Z, S.tilt); qF.copy(qT).multiply(S.qSpin);
+  M.compose(S.center, qF, ONE);
+  const m = M.elements;
+  const breathe = 1 + 0.02 * Math.sin(time * 1.3);
+  const rad = R * S.scale * breathe * (1 - 0.2 * S.charge);
+  const jit = S.charge * S.charge * 40;
+  const since = time - S.explodeT - S.hold;
+  const kMax = 42, cSpring = 2 * Math.sqrt(kMax) * 0.55, cFree = 1.7;
+  const shapeT = SHAPES[S.shape], mt = time - S.morphT, morphing = mt < 3.5, em = 1 - Math.exp(-dt * 4.5);
+
+  for (let i = 0; i < N; i++) {
+    const j = i * 3;
+    if (morphing && mt > delay[i] * 0.7) {
+      home[j] += (shapeT[j] - home[j]) * em; home[j + 1] += (shapeT[j + 1] - home[j + 1]) * em; home[j + 2] += (shapeT[j + 2] - home[j + 2]) * em;
+    }
+    const hx = home[j], hy = home[j + 1], hz = home[j + 2];
+    const w = rad * (1 + 0.035 * Math.sin(time * 1.7 + rnd[i] * 20 + hy * 3));
+    const lx = hx * w, ly = hy * w, lz = hz * w;
+    const tx = m[0] * lx + m[4] * ly + m[8] * lz + m[12];
+    const ty = m[1] * lx + m[5] * ly + m[9] * lz + m[13];
+    const tz = m[2] * lx + m[6] * ly + m[10] * lz + m[14];
+
+    let f = 1;
+    if (since < 2.5) { f = THREE.MathUtils.clamp((since - delay[i] * 0.9) / 0.7, 0, 1); f = f * f * (3 - 2 * f); }
+    const k = kMax * f, c = cFree + (cSpring - cFree) * f;
+
+    let ax = (tx - pos[j]) * k - vel[j] * c;
+    let ay = (ty - pos[j + 1]) * k - vel[j + 1] * c;
+    let az = (tz - pos[j + 2]) * k - vel[j + 2] * c;
+    if (jit > 0) { ax += (Math.random() - 0.5) * jit; ay += (Math.random() - 0.5) * jit; az += (Math.random() - 0.5) * jit; }
+
+    vel[j] += ax * dt; vel[j + 1] += ay * dt; vel[j + 2] += az * dt;
+    pos[j] += vel[j] * dt; pos[j + 1] += vel[j + 1] * dt; pos[j + 2] += vel[j + 2] * dt;
+    if (pos[j + 2] > 7) { pos[j + 2] = 7; vel[j + 2] *= -0.3; }
+
+    const sp = Math.hypot(vel[j], vel[j + 1], vel[j + 2]);
+    heat[i] = Math.min(1, sp / 14);
+  }
+  posAttr.needsUpdate = true; heatAttr.needsUpdate = true;
+}
+
+function updateFX(dt) {
+  S.flash = Math.max(0, S.flash - dt * 1.6);
+  S.trail = Math.max(0, S.trail - dt * 0.55);
+  after.uniforms.damp.value = 0.76 + 0.12 * S.trail;
+  bloom.strength = 0.8 + S.charge * 0.6 + S.flash * 0.5;
+  uniforms.uTime.value = time;
+}
+
+/* ---------------------------------------------------------------- overlay */
+function css(c) { return '#' + c.getHexString(); }
+function drawOverlay(dt) {
+  g2.clearRect(0, 0, innerWidth, innerHeight);
+  const col = css(uniforms.uColA.value);
+
+  // palm markers
+  for (const h of hands) {
+    g2.beginPath(); g2.arc(h.sx, h.sy, 2.2, 0, Math.PI * 2); g2.fillStyle = 'rgba(235,231,223,.7)'; g2.fill();
+    g2.beginPath(); g2.arc(h.sx, h.sy, 11, 0, Math.PI * 2); g2.strokeStyle = 'rgba(235,231,223,.18)'; g2.lineWidth = 1; g2.stroke();
+  }
+  // two-hand bridge
+  if (hands.length === 2) {
+    const [a, b] = hands;
+    g2.save(); g2.setLineDash([2, 6]); g2.strokeStyle = 'rgba(235,231,223,.28)';
+    g2.beginPath(); g2.moveTo(a.sx, a.sy); g2.lineTo(b.sx, b.sy); g2.stroke(); g2.restore();
+    g2.fillStyle = 'rgba(235,231,223,.6)'; g2.font = '11px "JetBrains Mono", monospace'; g2.textAlign = 'center';
+    g2.fillText(S.scale.toFixed(2) + '×', (a.sx + b.sx) / 2, (a.sy + b.sy) / 2 - 12);
+  }
+  // charge ring
+  if (S.ringFade > 0) {
+    const [x, y] = S.pinchPt, full = S.charge >= 1;
+    const r = 30 + (full ? Math.sin(time * 18) * 2.5 : 0);
+    g2.globalAlpha = S.ringFade;
+    g2.beginPath(); g2.arc(x, y, r, 0, Math.PI * 2); g2.strokeStyle = 'rgba(235,231,223,.14)'; g2.lineWidth = 2; g2.stroke();
+    g2.save(); g2.shadowColor = col; g2.shadowBlur = 14 + S.charge * 16;
+    g2.beginPath(); g2.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * S.charge);
+    g2.strokeStyle = col; g2.lineWidth = 2.5; g2.lineCap = 'round'; g2.stroke(); g2.restore();
+    g2.beginPath(); g2.arc(x, y, 3, 0, Math.PI * 2); g2.fillStyle = col; g2.fill();
+    g2.fillStyle = 'rgba(235,231,223,.6)'; g2.font = '10px "JetBrains Mono", monospace'; g2.textAlign = 'center';
+    g2.fillText(full ? 'release' : Math.round(S.charge * 100) + '%', x, y + r + 16);
+    g2.globalAlpha = 1;
+  }
+  // shape name, fades in and out after a morph
+  const lt = time - S.labelT;
+  if (lt < 1.8) {
+    const a = Math.min(1, lt / 0.25) * Math.min(1, (1.8 - lt) / 0.6);
+    g2.globalAlpha = a * 0.85; g2.fillStyle = '#ebe7df'; g2.textAlign = 'center';
+    g2.font = 'italic 34px "Instrument Serif", Georgia, serif';
+    g2.fillText(S.shape, innerWidth / 2, innerHeight - 88 - lt * 6);
+    g2.globalAlpha = 1;
+  }
+  // shockwaves
+  for (let i = shocks.length - 1; i >= 0; i--) {
+    const s = shocks[i]; s.t += dt;
+    const k = s.t / 0.9; if (k >= 1) { shocks.splice(i, 1); continue; }
+    g2.beginPath(); g2.arc(s.x, s.y, 30 + k * 420 * s.s, 0, Math.PI * 2);
+    g2.strokeStyle = col; g2.globalAlpha = (1 - k) * 0.55; g2.lineWidth = 1.5 + (1 - k) * 3; g2.stroke(); g2.globalAlpha = 1;
+  }
+}
+
+/* ---------------------------------------------------------------- HUD */
+let hudLast = '';
+function updateHUD() {
+  const s = `${hands.length}|${hands.length ? S.fingers : '–'}|${S.scale.toFixed(2)}|${S.colorIdx}`;
+  if (s === hudLast) return; hudLast = s;
+  $('sHands').textContent = hands.length;
+  $('sFingers').textContent = hands.length ? S.fingers : '–';
+  $('sScale').textContent = S.scale.toFixed(2) + '×';
+  const sw = $('swatch'); sw.style.background = PALETTE[S.colorIdx][0]; sw.style.color = PALETTE[S.colorIdx][0];
+}
+
+/* ---------------------------------------------------------------- loop */
+const clock = new THREE.Clock();
+let time = 0;
+function frame() {
+  requestAnimationFrame(frame);
+  const dt = Math.min(clock.getDelta(), 1 / 30);
+  time += dt;
+  detect();
+  updateControl(dt);
+  updateParticles(dt);
+  updateFX(dt);
+  drawOverlay(dt);
+  updateHUD();
+  audio.update({ hands: hands.length, handX: S.handX, handY: S.handY, charge: S.charge, charging: S.charging, scale: S.scale });
+  composer.render();
+}
+frame();
+updateHUD();
+
+/* ---------------------------------------------------------------- UI wiring */
+const msg = $('msg');
+$('startBtn').addEventListener('click', async () => {
+  const btn = $('startBtn'); btn.disabled = true;
+  audio.init(); audio.ctx.resume();
+  msg.className = ''; msg.textContent = 'Starting camera…';
+  try { await startCamera(); }
+  catch (e) {
+    msg.className = 'err';
+    msg.textContent = 'Camera unavailable (' + (e.name || e.message) + '). Press space to burst without it.';
+    btn.disabled = false; btn.textContent = 'Continue without camera';
+    btn.onclick = () => $('intro').classList.add('gone');
+    return;
+  }
+  msg.textContent = 'Loading hand model…';
+  try { await loadModel(); $('intro').classList.add('gone'); }
+  catch (e) { console.error(e); msg.className = 'err'; msg.textContent = 'Could not load MediaPipe Hands. Check your connection and reload.'; }
+});
+
+const camBtn = $('camBtn');
+function toggleCam() {
+  const on = document.body.classList.toggle('cam-bg');
+  camBtn.classList.toggle('on', on); camBtn.setAttribute('aria-pressed', on);
+}
+camBtn.addEventListener('click', toggleCam);
+
+const sndBtn = $('sndBtn');
+function toggleSnd() {
+  const on = audio.toggle();
+  sndBtn.classList.toggle('on', on); sndBtn.setAttribute('aria-pressed', on);
+  sndBtn.textContent = on ? 'Sound on' : 'Sound off';
+}
+sndBtn.addEventListener('click', toggleSnd);
+
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'BUTTON' && e.code === 'Space') return;
+  if (e.code === 'KeyC') toggleCam();
+  else if (e.code === 'KeyM') toggleSnd();
+  else if (e.code === 'Space') { e.preventDefault(); S.pinchPt = [innerWidth / 2, innerHeight / 2]; explode(1.1); }
+  else if (e.code.startsWith('Digit')) setColor(+e.code.slice(5));
+  else {
+    const k = { KeyS: 'sphere', KeyT: 'torus', KeyG: 'galaxy', KeyH: 'heart', KeyD: 'helix' }[e.code];
+    if (k) setShape(k);
+  }
+});
+</script>
+</body>
+</html>

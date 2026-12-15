@@ -75,6 +75,7 @@
     <b>two hands</b><span>spread to grow, close to shrink</span>
     <b>fingers</b><span>change colour</span>
     <b>index finger</b><span>push &amp; stir particles</span>
+    <b>point &amp; move</b><span>draw in the air · swipe open palm to wipe</span>
     <b>hand signs</b><span>✌ torus · 🤘 galaxy · 👍 heart · 🤙 helix · 🖐 sphere</span>
   </div>
 </header>
@@ -246,6 +247,95 @@ const mat = new THREE.ShaderMaterial({
 });
 scene.add(new THREE.Points(geo, mat));
 
+/* ---------------------------------------------------------------- air paint (trails drawn with a fingertip) */
+const PN = 6000, PAINT_Z = 2.4;
+const pPos = new Float32Array(PN * 3), pVel = new Float32Array(PN * 3), pCol = new Float32Array(PN * 3);
+const pAlpha = new Float32Array(PN), pAge = new Float32Array(PN).fill(99), pLife = new Float32Array(PN).fill(1), pSeed = new Float32Array(PN);
+let pHead = 0;
+const pGeo = new THREE.BufferGeometry();
+const pPosAttr = new THREE.BufferAttribute(pPos, 3).setUsage(THREE.DynamicDrawUsage);
+const pColAttr = new THREE.BufferAttribute(pCol, 3).setUsage(THREE.DynamicDrawUsage);
+const pAlphaAttr = new THREE.BufferAttribute(pAlpha, 1).setUsage(THREE.DynamicDrawUsage);
+pGeo.setAttribute('position', pPosAttr); pGeo.setAttribute('aCol', pColAttr); pGeo.setAttribute('aAlpha', pAlphaAttr);
+pGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4);
+const pMat = new THREE.ShaderMaterial({
+  uniforms: { uPR: { value: DPR } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: /* glsl */`
+    attribute vec3 aCol; attribute float aAlpha; uniform float uPR;
+    varying vec3 vCol; varying float vA;
+    void main(){
+      vec4 mv = modelViewMatrix * vec4(position, 1.);
+      gl_Position = projectionMatrix * mv;
+      float depth = max(-mv.z, 0.5);
+      gl_PointSize = aAlpha <= 0. ? 0. : min(0.11 * uPR * (300. / depth) * (0.45 + aAlpha * 0.75), 24.);
+      vCol = aCol; vA = aAlpha;
+    }`,
+  fragmentShader: /* glsl */`
+    varying vec3 vCol; varying float vA;
+    void main(){
+      float d = length(gl_PointCoord - 0.5);
+      if (d > 0.5) discard;
+      float a = smoothstep(0.5, 0.0, d); a *= a;
+      gl_FragColor = vec4(vCol, a * vA);
+    }`,
+});
+scene.add(new THREE.Points(pGeo, pMat));
+const tmpC = new THREE.Color(), prismC = new THREE.Color();
+
+function emitPaint(x, y, n, spread) {
+  const ca = uniforms.uColA.value, cb = uniforms.uColB.value, pr = uniforms.uPrism.value;
+  for (let k = 0; k < n; k++) {
+    const i = pHead; pHead = (pHead + 1) % PN; const j = i * 3;
+    pPos[j] = x + gauss() * spread; pPos[j + 1] = y + gauss() * spread; pPos[j + 2] = PAINT_Z + gauss() * spread;
+    pVel[j] = gauss() * 0.035; pVel[j + 1] = gauss() * 0.035 + 0.025; pVel[j + 2] = gauss() * 0.035;
+    pAge[i] = 0; pLife[i] = 7 + Math.random() * 4; pSeed[i] = Math.random() * 100;
+    const m = Math.random();
+    tmpC.copy(ca).lerp(cb, m);
+    if (pr > 0.01) { prismC.setHSL((m + time * 0.06) % 1, 0.75, 0.6); tmpC.lerp(prismC, pr); }
+    pCol[j] = tmpC.r; pCol[j + 1] = tmpC.g; pCol[j + 2] = tmpC.b;
+  }
+  pColAttr.needsUpdate = true;
+}
+
+function wipePaint() {
+  for (let i = 0; i < PN; i++) {
+    if (pAge[i] >= pLife[i]) continue;
+    const j = i * 3;
+    pVel[j] += gauss() * 3; pVel[j + 1] += gauss() * 3 + 1; pVel[j + 2] += gauss() * 2;
+    pLife[i] = Math.min(pLife[i], pAge[i] + 0.8 + Math.random() * 0.5);
+  }
+  S.wipeT = time;
+  audio.wipe();
+}
+
+function updatePaint(dt) {
+  if (S.drawing) {
+    const [wx, wy] = screenToWorldAt(S.drawPt[0], S.drawPt[1], PAINT_Z);
+    if (S.lastDraw) {
+      const dx = wx - S.lastDraw[0], dy = wy - S.lastDraw[1], dist = Math.hypot(dx, dy);
+      const steps = Math.min(40, Math.floor(dist / 0.028));
+      for (let s = 1; s <= steps; s++) emitPaint(S.lastDraw[0] + dx * s / steps, S.lastDraw[1] + dy * s / steps, 3, 0.018);
+      if (steps > 0) S.lastDraw = [wx, wy];
+      S.drawSpeed += (dist / dt - S.drawSpeed) * 0.2;
+    } else { S.lastDraw = [wx, wy]; emitPaint(wx, wy, 6, 0.04); }
+    emitPaint(wx, wy, 1, 0.05);   // a faint sparkle at the pen tip even when still
+  } else { S.lastDraw = null; S.drawSpeed *= Math.exp(-dt * 6); }
+
+  const e = Math.exp(-dt * 0.6);
+  for (let i = 0; i < PN; i++) {
+    if (pAge[i] >= pLife[i]) { pAlpha[i] = 0; continue; }
+    const j = i * 3, sd = pSeed[i];
+    pAge[i] += dt;
+    pVel[j] = pVel[j] * e + Math.sin(sd + time * 0.7) * 0.06 * dt;
+    pVel[j + 1] = pVel[j + 1] * e + (Math.cos(sd * 1.3 + time * 0.6) * 0.06 + 0.012) * dt;
+    pVel[j + 2] *= e;
+    pPos[j] += pVel[j] * dt; pPos[j + 1] += pVel[j + 1] * dt; pPos[j + 2] += pVel[j + 2] * dt;
+    const k = pAge[i] / pLife[i];
+    pAlpha[i] = Math.min(1, pAge[i] / 0.08) * Math.pow(Math.max(0, 1 - k), 1.4);
+  }
+  pPosAttr.needsUpdate = true; pAlphaAttr.needsUpdate = true;
+}
+
 /* ---------------------------------------------------------------- post: trails + bloom */
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
@@ -315,6 +405,13 @@ const audio = {
 
     this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const nd = this.noise.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+
+    // drawing shimmer: looped noise through a bandpass, louder the faster you draw
+    const dn = ctx.createBufferSource(); dn.buffer = this.noise; dn.loop = true;
+    this.drawFilt = ctx.createBiquadFilter(); this.drawFilt.type = 'bandpass'; this.drawFilt.frequency.value = 2400; this.drawFilt.Q.value = 1.6;
+    this.drawGain = ctx.createGain(); this.drawGain.gain.value = 0;
+    dn.connect(this.drawFilt).connect(this.drawGain); this.drawGain.connect(this.master); this.drawGain.connect(this.verb);
+    dn.start();
   },
   setPitch(f) {
     const t = this.ctx.currentTime;
@@ -343,6 +440,18 @@ const audio = {
     this.chOsc.frequency.setTargetAtTime(180 * Math.pow(7, c), t, 0.05);
     this.chOsc2.frequency.setTargetAtTime(362 * Math.pow(7, c), t, 0.05);
     this.chLfo.frequency.setTargetAtTime(4 + c * 18, t, 0.05);
+    const ds = s.drawing ? Math.min(1, s.drawSpeed / 6) : 0;
+    this.drawGain.gain.setTargetAtTime(s.drawing ? 0.012 + ds * 0.07 : 0, t, 0.06);
+    this.drawFilt.frequency.setTargetAtTime(1800 + ds * 2600, t, 0.1);
+  },
+  wipe() {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const n = ctx.createBufferSource(); n.buffer = this.noise;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.1;
+    bp.frequency.setValueAtTime(5200, t); bp.frequency.exponentialRampToValueAtTime(500, t + 0.7);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.2, t + 0.04); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.85);
+    n.connect(bp).connect(g); g.connect(this.master); g.connect(this.verb); n.start(t); n.stop(t + 0.9);
   },
   boom(s) {
     if (!this.ctx) return;
@@ -406,6 +515,11 @@ function lmToScreen(x, y) {
 function screenToWorld(x, y) {
   const [w, h] = viewSize();
   return [(x / innerWidth - 0.5) * w, -(y / innerHeight - 0.5) * h];
+}
+// same, but on a plane at depth z (closer to the camera than the z = 0 plane)
+function screenToWorldAt(x, y, z) {
+  const [wx, wy] = screenToWorld(x, y), f = (camera.position.z - z) / camera.position.z;
+  return [wx * f, wy * f];
 }
 
 function features(lm) {
@@ -483,6 +597,8 @@ const S = {
   fingers: 5, candF: 5, candT: 0, colorIdx: 5,
   handX: 0.5, handY: 0.5,
   shape: 'sphere', morphT: -99, candShape: null, candShapeT: 0, labelT: -99,
+  drawing: false, drawCandT: 0, drawPt: [0, 0], lastDraw: null, drawSpeed: 0, drawShrink: 1,
+  prevSx: null, palmVx: 0, wipeT: -99,
 };
 
 function classifySign(h) {
@@ -503,7 +619,7 @@ function setShape(name) {
 const shocks = [];
 let tips = [];                       // fingertip force points in world space
 const TIP_R = 1.15, TIP_PUSH = 170, TIP_STIR = 7;
-const mouse = { x: 0, y: 0, t: -99, active: false };
+const mouse = { x: 0, y: 0, t: -99, active: false, down: false };
 let showSkeleton = true;
 
 function explode(strength) {
@@ -517,6 +633,12 @@ function explode(strength) {
     vel[j] += (dx + dz * 0.35) * v;
     vel[j + 1] += dy * v;
     vel[j + 2] += (dz * 0.45 - dx * 0.35) * v;
+  }
+  // the blast also blows any air drawing outward
+  for (let i = 0; i < PN; i++) {
+    if (pAge[i] >= pLife[i]) continue;
+    const j = i * 3, dx = pPos[j] - cx, dy = pPos[j + 1] - cy, l = Math.hypot(dx, dy) || 1, v = 9 * strength * (0.5 + Math.random());
+    pVel[j] += dx / l * v; pVel[j + 1] += dy / l * v;
   }
   S.explodeT = time; S.hold = 0.35 + 0.6 * strength; S.flash = 1; S.trail = 1;
   audio.boom(Math.min(1, strength));
@@ -533,16 +655,33 @@ const tA = new THREE.Color(), tB = new THREE.Color();
 
 function updateControl(dt) {
   const n = hands.length;
-  if (n !== S.prevN) { S.prev = null; if (n !== 2) S.two = null; }
+  if (n !== S.prevN) { S.prev = null; S.prevSx = null; S.palmVx = 0; if (n !== 2) S.two = null; }
   S.prevN = n;
 
   if (n === 1) {
     const h = hands[0];
     const [wx, wy] = screenToWorld(h.sx, h.sy);
-    S.centerT.set(wx, wy, 0);
-    if (S.prev) { S.omega.y += (wx - S.prev[0]) * 5; S.omega.x -= (wy - S.prev[1]) * 5; }
+
+    // air drawing: only the index finger up (thumb either way)
+    const pointing = h.ext[1] && !h.ext[2] && !h.ext[3] && !h.ext[4] && h.pinchN > 0.45;
+    S.drawCandT = pointing ? S.drawCandT + dt : 0;
+    S.drawing = S.drawCandT > 0.12 && !S.charging;
+    if (S.drawing) S.drawPt = h.pts[8];
+
+    // while you draw, the sphere steps back to the middle and shrinks, so it doesn't cover the drawing
+    if (S.drawing) S.centerT.multiplyScalar(Math.exp(-dt * 2.5));
+    else {
+      S.centerT.set(wx, wy, 0);
+      if (S.prev) { S.omega.y += (wx - S.prev[0]) * 5; S.omega.x -= (wy - S.prev[1]) * 5; }
+      S.tiltT = -h.roll * 0.9;
+    }
     S.prev = [wx, wy];
-    S.tiltT = -h.roll * 0.9;
+
+    // fast sideways swipe with an open palm wipes the drawing
+    const vx = S.prevSx == null ? 0 : (h.sx - S.prevSx) / dt;
+    S.prevSx = h.sx;
+    S.palmVx += (vx - S.palmVx) * 0.5;
+    if (h.ext.every(Boolean) && Math.abs(S.palmVx) > 1600 && time - S.wipeT > 1) wipePaint();
     S.handX = h.sx / innerWidth; S.handY = h.sy / innerHeight;
 
     if (!S.charging && h.pinchN < 0.3) { S.charging = true; S.charge = 0; }
@@ -559,6 +698,10 @@ function updateControl(dt) {
     else if (sign && (S.candShapeT += dt) > 0.35) setShape(sign);
   } else {
     if (S.charging) { S.charging = false; S.charge = 0; }
+    // with no hand in view, click-and-drag draws with the mouse
+    S.drawCandT = 0;
+    S.drawing = n === 0 && mouse.down;
+    if (S.drawing) S.drawPt = [mouse.x, mouse.y];
     if (n === 2) {
       const [a, b] = hands;
       const mx = (a.sx + b.sx) / 2, my = (a.sy + b.sy) / 2;
@@ -579,7 +722,7 @@ function updateControl(dt) {
   if (!S.charging) S.ringFade = Math.max(0, S.ringFade - dt * 4);
 
   // finger count → colour, debounced, ignored mid-pinch
-  if (n > 0 && !S.charging && hands.every(h => h.pinchN > 0.5)) {
+  if (n > 0 && !S.charging && S.drawCandT === 0 && hands.every(h => h.pinchN > 0.5)) {
     const f = hands.reduce((s, h) => s + h.fingers, 0);
     if (f !== S.candF) { S.candF = f; S.candT = 0; }
     else if ((S.candT += dt) > 0.28 && f !== S.fingers) { S.fingers = f; setColor(f); }
@@ -597,8 +740,8 @@ function updateControl(dt) {
   if (ang > 1e-6) S.qSpin.premultiply(new THREE.Quaternion().setFromAxisAngle(S.omega.clone().normalize(), ang));
 
   // fingertip force points (index tips; the mouse stands in when no hand is up)
-  let src = S.charging ? [] : hands.map(h => h.pts[8]);
-  if (!hands.length && mouse.active && time - mouse.t < 1.5) src = [[mouse.x, mouse.y]];
+  let src = (S.charging || S.drawing) ? [] : hands.map(h => h.pts[8]);
+  if (!hands.length && !S.drawing && mouse.active && time - mouse.t < 1.5) src = [[mouse.x, mouse.y]];
   const next = src.map(([x, y]) => { const [wx, wy] = screenToWorld(x, y); return { x: wx, y: wy, sx: x, sy: y, vx: 0, vy: 0 }; });
   if (next.length === tips.length) next.forEach((t, k) => {
     t.vx = tips[k].vx + ((t.x - tips[k].x) / dt - tips[k].vx) * 0.4;
@@ -620,7 +763,8 @@ function updateParticles(dt) {
   M.compose(S.center, qF, ONE);
   const m = M.elements;
   const breathe = 1 + 0.02 * Math.sin(time * 1.3);
-  const rad = R * S.scale * breathe * (1 - 0.2 * S.charge);
+  S.drawShrink += ((S.drawing ? 0.55 : 1) - S.drawShrink) * (1 - Math.exp(-dt * 3));
+  const rad = R * S.scale * breathe * (1 - 0.2 * S.charge) * S.drawShrink;
   const jit = S.charge * S.charge * 40;
   const since = time - S.explodeT - S.hold;
   const kMax = 42, cSpring = 2 * Math.sqrt(kMax) * 0.55, cFree = 1.7;
@@ -695,6 +839,12 @@ function drawOverlay(dt) {
       g2.fillStyle = tip ? col : 'rgba(235,231,223,.6)'; g2.fill();
     }
   }
+  // pen tip while drawing
+  if (S.drawing) {
+    g2.save(); g2.shadowColor = col; g2.shadowBlur = 16;
+    g2.beginPath(); g2.arc(S.drawPt[0], S.drawPt[1], 4, 0, Math.PI * 2); g2.fillStyle = col; g2.fill();
+    g2.restore();
+  }
   // fingertip force radius
   if (tips.length) {
     const rpx = TIP_R / viewSize()[0] * innerWidth;
@@ -763,10 +913,11 @@ function frame() {
   detect();
   updateControl(dt);
   updateParticles(dt);
+  updatePaint(dt);
   updateFX(dt);
   drawOverlay(dt);
   updateHUD();
-  audio.update({ hands: hands.length, handX: S.handX, handY: S.handY, charge: S.charge, charging: S.charging, scale: S.scale });
+  audio.update({ hands: hands.length, handX: S.handX, handY: S.handY, charge: S.charge, charging: S.charging, scale: S.scale, drawing: S.drawing, drawSpeed: S.drawSpeed });
   composer.render();
 }
 frame();
@@ -814,12 +965,19 @@ function toggleSkel() {
 skelBtn.addEventListener('click', toggleSkel);
 
 addEventListener('pointermove', e => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.t = time; mouse.active = true; });
-document.documentElement.addEventListener('pointerleave', () => { mouse.active = false; });
+document.documentElement.addEventListener('pointerleave', () => { mouse.active = false; mouse.down = false; });
+addEventListener('pointerdown', e => {
+  if (e.target.closest('button, #intro')) return;
+  mouse.down = true; mouse.x = e.clientX; mouse.y = e.clientY; mouse.t = time; mouse.active = true;
+});
+addEventListener('pointerup', () => { mouse.down = false; });
+addEventListener('pointercancel', () => { mouse.down = false; });
 
 addEventListener('keydown', e => {
   if (e.target.tagName === 'BUTTON' && e.code === 'Space') return;
   if (e.code === 'KeyC') toggleCam();
   else if (e.code === 'KeyK') toggleSkel();
+  else if (e.code === 'KeyW') wipePaint();
   else if (e.code === 'KeyM') toggleSnd();
   else if (e.code === 'Space') { e.preventDefault(); S.pinchPt = [innerWidth / 2, innerHeight / 2]; explode(1.1); }
   else if (e.code.startsWith('Digit')) setColor(+e.code.slice(5));
